@@ -294,6 +294,19 @@ async def delete(uuid: str, store=None) -> None:
     await _call([uuid, "delete"], store=store)
 
 
+async def delete_many(uuids: Sequence[str], store=None) -> None:
+    """`task <uuid…> delete` in one command. `rc.bulk=0` for the reason in
+    `bulk_modify`: past two tasks the bulk prompt reads EOF, prints "Task not
+    deleted." and exits 1 with nothing changed (verified 3.4.2, 2026-12-10).
+
+    On recurring instances this marks the template's mask `X` for each one,
+    so Taskwarrior does not spawn them again, and leaves the template and the
+    other instances alone (same run)."""
+    if not uuids:
+        return
+    await _call([*uuids, "delete"], extra_rc=["rc.bulk=0"], store=store)
+
+
 # --------------------------------------------------------------------------- #
 # Moving between stores (docs/api.md round 9, docs/design.md D19)
 # --------------------------------------------------------------------------- #

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -384,7 +384,12 @@ async def test_share_moves_the_callers_tasks_and_leaves_recurring(two_users):
         a = await add(t, "a", project="house")
         b = await add(t, "b", project="house")
         await t.post("/api/tasks/%s/done" % b["uuid"])
-        rep = await add(t, "bins", project="house", due="2026-11-01")
+        # A date still ahead: a weekly series first due in the past has one
+        # pending instance per week since, and the count below is for a
+        # template with exactly one (this failed from 2026-11-08 on a
+        # hard-coded 2026-11-01).
+        soon = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        rep = await add(t, "bins", project="house", due=soon)
         inst = (await t.patch("/api/tasks/%s" % rep["uuid"],
                               json={"recur": "weekly"})).json()
 

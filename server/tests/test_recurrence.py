@@ -320,3 +320,75 @@ async def test_periods_are_passed_through_with_their_case_intact(client):
         r = await client.patch("/api/tasks/%s" % t["uuid"], json={"recur": period})
         assert r.status_code == 502, period
         assert period in r.json()["detail"]
+
+
+# --------------------------------------------------------------------------- #
+# One tick settles a slipped series (docs/api.md Complete, 2026-12-10)
+# --------------------------------------------------------------------------- #
+async def slipped(client, description="feed cats", days=5):
+    """A daily series first due `days` ago: one pending instance per missed
+    day, today's and tomorrow's. -> the pending rows, earliest first."""
+    await make_repeating(client, description, due=day(-days))
+    rows = [t for t in await listing(client) if t["description"] == description]
+    rows.sort(key=lambda t: t["due"])
+    assert [t["due"][:10] for t in rows] == [day(o) for o in range(-days, 2)]
+    return rows
+
+
+def dues(rows, description="feed cats"):
+    return sorted(t["due"][:10] for t in rows if t["description"] == description)
+
+
+async def test_ticking_the_overdue_instance_clears_the_series_through_today(client):
+    rows = await slipped(client)
+    r = await client.post("/api/tasks/%s/done" % rows[0]["uuid"])
+    assert r.status_code == 200 and r.json()["status"] == "completed"
+    assert dues(await listing(client)) == [day(1)]
+    # Missed days are deleted, not passed off as done.
+    assert dues(await listing(client, "completed")) == [day(-5)]
+    # ...and Taskwarrior does not spawn them again on the next read.
+    assert dues(await listing(client)) == [day(1)]
+    assert len(export("status:recurring")) == 1
+
+
+async def test_ticking_todays_instance_clears_the_overdue_ones_too(client):
+    rows = await slipped(client, days=3)
+    today = [t for t in rows if t["due"][:10] == day(0)][0]
+    await client.post("/api/tasks/%s/done" % today["uuid"])
+    assert dues(await listing(client)) == [day(1)]
+    assert dues(await listing(client, "completed")) == [day(0)]
+
+
+async def test_ticking_tomorrows_ahead_clears_today_and_before(client):
+    rows = await slipped(client, days=2)
+    await client.post("/api/tasks/%s/done" % rows[-1]["uuid"])
+    left = dues(await listing(client))
+    assert all(d > day(1) for d in left), left
+
+
+async def test_a_tick_leaves_other_series_and_plain_tasks_alone(client):
+    rows = await slipped(client, days=2)
+    await slipped(client, "water plants", days=2)
+    await make(client, "dentist", due=day(-1))
+    await client.post("/api/tasks/%s/done" % rows[0]["uuid"])
+    after = await listing(client)
+    assert dues(after, "water plants") == [day(o) for o in range(-2, 2)]
+    assert dues(after, "dentist") == [day(-1)]
+
+
+async def test_a_replayed_done_clears_nothing_more(client):
+    rows = await slipped(client, days=1)
+    uuid = rows[0]["uuid"]
+    await client.post("/api/tasks/%s/done" % uuid)
+    before = dues(await listing(client))
+    r = await client.post("/api/tasks/%s/done" % uuid)
+    assert r.status_code == 200
+    assert dues(await listing(client)) == before == [day(1)]
+
+
+async def test_undone_brings_back_only_the_ticked_instance(client):
+    rows = await slipped(client, days=2)
+    await client.post("/api/tasks/%s/done" % rows[0]["uuid"])
+    r = await client.post("/api/tasks/%s/undone" % rows[0]["uuid"])
+    assert r.status_code == 200
+    assert dues(await listing(client)) == [day(-2), day(1)]

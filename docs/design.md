@@ -456,6 +456,17 @@ differ. **Ruled out:** turning Upcoming off (loses every plain task due this
 week), and `recurrence.limit=0` in `~/.taskrc` (it is the rider's taskrc,
 and pa reads the same store).
 
+**One tick settles the series** *(2026-12-10, "daily todos need to go away
+when checked no matter what")*: collapsing the feed hid the slipped copies but
+did not remove them — "Feed cats" had 27 pending instances (26 missed days),
+so each tick on the widget brought up the next overdue one and the row never
+left. `done` on a recurring instance now also deletes the series' other
+pending instances due through today (api.md, Complete). **Ruled out:**
+completing them (26 fake completions on the Done screen), doing it in the
+widget feed or the client (the rows would still be pending for pa and the
+Tasks screen), and a nightly sweep of missed instances (an unticked chore
+should stay visibly overdue until it is ticked).
+
 ## D15 — Preferences live on the server
 
 *Added 2026-09-04.* One JSON document at `~/.config/taskmaster/prefs.json`,

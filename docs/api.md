@@ -149,7 +149,15 @@ a silent no-op), and `tags` is a replacement set, so `[]` is how it is cleared.
 
 `POST /api/tasks/{uuid}/done` → `200 <Task>` (status `completed`, `end` set).
 Runs `task <uuid> done`. On a recurring instance Taskwarrior spawns the next
-instance itself; the client sees it on the next list. **Idempotent**: on a task
+instance itself; the client sees it on the next list. **One tick settles a
+recurring series through today (2026-12-10):** every *other* pending instance
+of the same template due on or before today's date (or on or before the ticked
+one's, when that is later) is **deleted** in the same request — a daily chore
+that slipped N days is N+1 pending rows, and ticking one used to surface the
+next overdue copy in its place, on the widget and the Tasks screen alike.
+Deleted rather than completed: the missed days were missed. Later instances
+(tomorrow's) are untouched, `undone` restores only the ticked instance, and a
+replayed `done` on an already-completed task clears nothing. **Idempotent**: on a task
 that is already `completed` the server skips the command and returns the task
 as it stands, so a write replayed from the offline queue (design.md D6) settles
 instead of raising. (`task done` on a completed task exits 1.)

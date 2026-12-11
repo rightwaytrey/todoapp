@@ -457,7 +457,46 @@ async def done_task(request: Request, uuid: str):
         # settle rather than pop an error toast. `task done` on an already-
         # completed task exits 1, so it is skipped rather than handled.
         await tw.done(uuid, store=store)
+        await _clear_slipped(raw, store)
     return await _one(uuid, store)
+
+
+async def _clear_slipped(raw: Dict[str, Any],
+                         store: Optional[Store] = None) -> None:
+    """After ticking a recurring instance: delete its slipped siblings.
+
+    Taskwarrior spawns one instance per period whether or not the last one
+    was done, so a daily chore ignored for a week is eight pending tasks, and
+    ticking the row only brought the next overdue copy up in its place — on
+    2026-12-10 "Feed cats" had 27 pending and could not be ticked away
+    ("daily todos need to go away when checked no matter what"). One tick now
+    settles the series up to today: every other pending instance of the same
+    template due on or before today's date — or before the ticked one, if
+    that was ticked ahead — is deleted. Deleted, not completed: those days
+    were missed, and the Done screen should not claim otherwise. Instances
+    after that (tomorrow's) are left; they are the series carrying on.
+
+    Only on the transition to completed (the caller's `if`): a `done`
+    replayed from the offline queue days later must not eat newer instances.
+    """
+    parent = raw.get("parent")
+    if not parent:
+        return
+    ticked = parse_stamp(raw.get("due"))
+    cutoff = local_now().strftime("%Y-%m-%d")
+    if ticked is not None:
+        cutoff = max(cutoff, ticked.strftime("%Y-%m-%d"))
+    stale = []
+    for r in await tw.export("status:pending", store=store):
+        if r.get("parent") != parent or r["uuid"] == raw["uuid"]:
+            continue
+        due = parse_stamp(r.get("due"))
+        if due is not None and due.strftime("%Y-%m-%d") <= cutoff:
+            stale.append(r["uuid"])
+    if stale:
+        log.info("done %s: clearing %d slipped instance(s) of %s",
+                 raw["uuid"], len(stale), parent)
+        await tw.delete_many(stale, store=store)
 
 
 @router.post("/tasks/{uuid}/undone")
